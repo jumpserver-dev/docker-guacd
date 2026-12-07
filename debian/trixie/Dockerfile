@@ -296,6 +296,7 @@ RUN ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh "FREERDP" \
 #
 FROM builder AS guacamole-server
 ARG BUILD_DIR
+ARG BUILD_CONTEXT_PREFIX
 ARG FREERDP_VERSION
 ARG GUACAMOLE_SERVER_ARM_OPTS
 ARG GUACAMOLE_SERVER_OPTS
@@ -314,6 +315,10 @@ RUN mkdir -p ${PREFIX_DIR}/bin \
     && cp ${BUILD_DIR}/src/guacd-docker/bin/link-freerdp-plugins.sh ${PREFIX_DIR}/bin/link-freerdp-plugins.sh \
     && chmod 755 ${PREFIX_DIR}/entrypoint.sh ${PREFIX_DIR}/bin/link-freerdp-plugins.sh
 
+COPY ${BUILD_CONTEXT_PREFIX}guacamole-1.5.5/ /tmp/guacamole-1.5.5/
+RUN if [ "$VERSION" = "1.5.5" ]; then \
+        cd "${BUILD_DIR}" && git apply /tmp/guacamole-1.5.5/*.patch; \
+    fi
 RUN ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh "GUACAMOLE_SERVER" "${BUILD_DIR}"
 
 # Pre-link FreeRDP plugins while running as root

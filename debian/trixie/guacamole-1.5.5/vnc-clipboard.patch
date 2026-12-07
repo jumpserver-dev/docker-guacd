@@ -1,0 +1,131 @@
+diff --git a/configure.ac b/configure.ac
+index 0294843..8c64056 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -625,6 +625,8 @@ if test "x${have_libvncserver}" = "xyes"
+ then
+ 
+     have_vnc_creds=yes
++    AC_CHECK_MEMBERS([rfbClient.GotXCutTextUTF8], [], [],
++                     [[#include <rfb/rfbclient.h>]])
+     AC_CHECK_MEMBERS([rfbClient.GetCredential],
+                      [], [have_vnc_creds=no],
+                      [[#include <rfb/rfbclient.h>]])
+diff --git a/src/protocols/vnc/clipboard.c b/src/protocols/vnc/clipboard.c
+index 319ca95..87b5e5d 100644
+--- a/src/protocols/vnc/clipboard.c
++++ b/src/protocols/vnc/clipboard.c
+@@ -26,6 +26,7 @@
+ #include "vnc.h"
+ 
+ #include <guacamole/client.h>
++#include <guacamole/mem.h>
+ #include <guacamole/stream.h>
+ #include <guacamole/user.h>
+ #include <rfb/rfbclient.h>
+@@ -103,9 +104,30 @@ int guac_vnc_clipboard_end_handler(guac_user* user, guac_stream* stream) {
+     guac_vnc_client* vnc_client = (guac_vnc_client*) user->client->data;
+     rfbClient* rfb_client = vnc_client->rfb_client;
+ 
+-    char output_data[GUAC_COMMON_CLIPBOARD_MAX_LENGTH];
++    if (rfb_client == NULL)
++        return 0;
+ 
+     const char* input = vnc_client->clipboard->buffer;
++#if defined(HAVE_RFBCLIENT_GOTXCUTTEXTUTF8) && defined(LIBVNCSERVER_HAVE_LIBZ)
++    /* libvncclient sets this flag only after the peer advertises UTF-8 text.
++     * Extended Clipboard requires CRLF; libvncclient appends the wire NUL. */
++    if (rfb_client->extendedClipboardServerCapabilities & rfbExtendedClipboard_Text) {
++        int length = strnlen(input, vnc_client->clipboard->length);
++        int capacity = 2 * length + 1;
++        char* encoded = guac_mem_alloc(capacity);
++        if (encoded == NULL)
++            return 1;
++
++        char* end = encoded;
++        guac_iconv(GUAC_READ_UTF8_NORMALIZED, &input, length,
++                   GUAC_WRITE_UTF8_CRLF, &end, capacity);
++        SendClientCutTextUTF8(rfb_client, encoded, end - encoded);
++        guac_mem_free(encoded);
++        return 0;
++    }
++#endif
++
++    char output_data[GUAC_COMMON_CLIPBOARD_MAX_LENGTH];
+     char* output = output_data;
+     guac_iconv_write* writer = vnc_client->clipboard_writer;
+ 
+@@ -113,16 +135,13 @@ int guac_vnc_clipboard_end_handler(guac_user* user, guac_stream* stream) {
+     guac_iconv(GUAC_READ_UTF8, &input, vnc_client->clipboard->length,
+                writer, &output, sizeof(output_data));
+ 
+-    /* Send via VNC only if finished connecting */
+-    if (rfb_client != NULL)
+-        SendClientCutText(rfb_client, output_data, output - output_data);
++    SendClientCutText(rfb_client, output_data, output - output_data);
+ 
+     return 0;
+ }
+ 
+-void guac_vnc_cut_text(rfbClient* client, const char* text, int textlen) {
+-
+-    guac_client* gc = rfbClientGetClientData(client, GUAC_VNC_CLIENT_KEY);
++static void guac_vnc_receive_clipboard(guac_client* gc, const char* text,
++        int textlen, guac_iconv_read* reader) {
+     guac_vnc_client* vnc_client = (guac_vnc_client*) gc->data;
+ 
+     /* Ignore received text if outbound clipboard transfer is disabled */
+@@ -133,7 +152,6 @@ void guac_vnc_cut_text(rfbClient* client, const char* text, int textlen) {
+ 
+     const char* input = text;
+     char* output = received_data;
+-    guac_iconv_read* reader = vnc_client->clipboard_reader;
+ 
+     /* Convert clipboard contents */
+     guac_iconv(reader, &input, textlen,
+@@ -146,3 +164,16 @@ void guac_vnc_cut_text(rfbClient* client, const char* text, int textlen) {
+ 
+ }
+ 
++void guac_vnc_cut_text(rfbClient* client, const char* text, int textlen) {
++    guac_client* gc = rfbClientGetClientData(client, GUAC_VNC_CLIENT_KEY);
++    guac_vnc_client* vnc_client = (guac_vnc_client*) gc->data;
++    guac_vnc_receive_clipboard(gc, text, textlen, vnc_client->clipboard_reader);
++}
++
++#ifdef HAVE_RFBCLIENT_GOTXCUTTEXTUTF8
++void guac_vnc_cut_text_utf8(rfbClient* client, const char* text, int textlen) {
++    guac_client* gc = rfbClientGetClientData(client, GUAC_VNC_CLIENT_KEY);
++    /* The wire terminator is separate from the user's clipboard contents. */
++    guac_vnc_receive_clipboard(gc, text, strnlen(text, textlen), GUAC_READ_UTF8_NORMALIZED);
++}
++#endif
+diff --git a/src/protocols/vnc/clipboard.h b/src/protocols/vnc/clipboard.h
+index b7bf493..fd127b2 100644
+--- a/src/protocols/vnc/clipboard.h
++++ b/src/protocols/vnc/clipboard.h
+@@ -76,5 +76,10 @@ guac_user_end_handler guac_vnc_clipboard_end_handler;
+  */
+ void guac_vnc_cut_text(rfbClient* client, const char* text, int textlen);
+ 
++#ifdef HAVE_RFBCLIENT_GOTXCUTTEXTUTF8
++/** Receives UTF-8 text from a peer using the Extended Clipboard encoding. */
++void guac_vnc_cut_text_utf8(rfbClient* client, const char* text, int textlen);
++#endif
++
+ #endif
+ 
+diff --git a/src/protocols/vnc/vnc.c b/src/protocols/vnc/vnc.c
+index 3b94d5e..18706c9 100644
+--- a/src/protocols/vnc/vnc.c
++++ b/src/protocols/vnc/vnc.c
+@@ -171,6 +171,9 @@ rfbClient* guac_vnc_get_client(guac_client* client) {
+ 
+         /* Clipboard */
+         rfb_client->GotXCutText = guac_vnc_cut_text;
++#ifdef HAVE_RFBCLIENT_GOTXCUTTEXTUTF8
++        rfb_client->GotXCutTextUTF8 = guac_vnc_cut_text_utf8;
++#endif
+ 
+         /* Set remote cursor */
+         if (vnc_settings->remote_cursor) {

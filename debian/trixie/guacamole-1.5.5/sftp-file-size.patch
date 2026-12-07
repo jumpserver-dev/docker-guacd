@@ -1,0 +1,41 @@
+diff --git a/src/common-ssh/sftp.c b/src/common-ssh/sftp.c
+index 4a6f771..801540a 100644
+--- a/src/common-ssh/sftp.c
++++ b/src/common-ssh/sftp.c
+@@ -30,6 +30,8 @@
+ #include <libssh2.h>
+ 
+ #include <fcntl.h>
++#include <inttypes.h>
++#include <stdio.h>
+ #include <libgen.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -648,16 +650,20 @@ static int guac_common_ssh_sftp_ls_ack_handler(guac_user* user,
+             continue;
+         }
+ 
+-        /* Stat explicitly if symbolic link (might point to directory) */
+-        if (LIBSSH2_SFTP_S_ISLNK(attributes.permissions))
+-            libssh2_sftp_stat(sftp, absolute_path, &attributes);
++        /* Stat symbolic links to report the target type and size if available. */
++        int has_target = !LIBSSH2_SFTP_S_ISLNK(attributes.permissions)
++                || libssh2_sftp_stat(sftp, absolute_path, &attributes) == 0;
+ 
+-        /* Determine mimetype */
+-        const char* mimetype;
++        char sized_mimetype[64];
++        const char* mimetype = "application/octet-stream";
+         if (LIBSSH2_SFTP_S_ISDIR(attributes.permissions))
+             mimetype = GUAC_USER_STREAM_INDEX_MIMETYPE;
+-        else
+-            mimetype = "application/octet-stream";
++        else if (has_target && (attributes.flags & LIBSSH2_SFTP_ATTR_SIZE)) {
++            snprintf(sized_mimetype, sizeof(sized_mimetype),
++                    "application/octet-stream; size=%" PRIu64,
++                    (uint64_t) attributes.filesize);
++            mimetype = sized_mimetype;
++        }
+ 
+         /* Write entry, waiting for next ack if a blob is written */
+         if (guac_common_json_write_property(user, stream,
