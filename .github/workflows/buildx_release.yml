@@ -3,10 +3,6 @@ name: Buildx image and Create Release Version
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: 'Build Version'
-        required: true
-        default: '1.6.0'
       PLATFORMS:
         description: "Platforms (comma separated)"
         required: true
@@ -15,12 +11,24 @@ on:
       tag:
         description: "Tag"
         required: false
-        default: "1.6.0-trixie"
+        default: "main-trixie"
         type: string
 
 
 jobs:
+  source:
+    runs-on: ubuntu-latest
+    outputs:
+      revision: ${{ steps.guacd.outputs.revision }}
+    steps:
+      - name: Resolve guacamole-server main
+        id: guacd
+        run: |
+          ref=$(git ls-remote --exit-code https://github.com/apache/guacamole-server.git refs/heads/main)
+          echo "revision=${ref%%[[:space:]]*}" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: source
     strategy:
       matrix:
         include:
@@ -61,7 +69,7 @@ jobs:
           platforms: ${{ matrix.platform }}
           push: true
           build-args: |
-            VERSION=${{ github.event.inputs.version }}
+            GUACD_REF=${{ needs.source.outputs.revision }}
           tags: |
             ghcr.io/jumpserver-dev/guacd:${{ github.event.inputs.tag }}-${{ matrix.arch }}
           outputs: type=image,oci-mediatypes=true,compression=zstd,compression-level=3,force-compression=true
