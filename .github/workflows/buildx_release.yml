@@ -7,14 +7,6 @@ on:
         description: 'Build Version'
         required: true
         default: '1.6.0'
-      freerdp_version:
-        description: 'FreeRDP Version'
-        required: true
-        default: '2'
-      distro:
-        description: 'Debian Distro'
-        required: false
-        default: 'trixie'
       PLATFORMS:
         description: "Platforms (comma separated)"
         required: true
@@ -63,14 +55,13 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
-          context: ./debian/${{ github.event.inputs.distro }}
+          context: ./debian/trixie
           provenance: false
-          file: debian/${{ github.event.inputs.distro }}/Dockerfile
+          file: debian/trixie/Dockerfile
           platforms: ${{ matrix.platform }}
           push: true
           build-args: |
             VERSION=${{ github.event.inputs.version }}
-            FREERDP_VERSION=${{ github.event.inputs.freerdp_version }}
           tags: |
             ghcr.io/jumpserver-dev/guacd:${{ github.event.inputs.tag }}-${{ matrix.arch }}
           outputs: type=image,oci-mediatypes=true,compression=zstd,compression-level=3,force-compression=true

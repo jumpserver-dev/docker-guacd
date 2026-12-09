@@ -2,31 +2,24 @@
 # default, this is detected automatically.
 ARG BUILD_ARCHITECTURE
 
-# The number of processes that may run simultaneously during the build. By
-# default, this is detected automatically.
-ARG BUILD_JOBS
+# Number of concurrent compiler jobs per dependency.
+ARG BUILD_JOBS=2
 
 # The directory that will house the guacamole-server source during the build 
 ARG BUILD_DIR=/tmp/guacamole-server
-
-# FreeRDP version (default to version 2)
-ARG FREERDP_VERSION=2
 
 # The final install location for guacamole-server and all dependencies. NOTE:
 # This value is hard-coded in the entrypoint. Any change to this value must be
 # propagated there.
 ARG PREFIX_DIR=/opt/guacamole
 
-#
-# Automatically select the latest versions of each core protocol support
-# library (these can be overridden at build time if a specific version is
-# needed)
-#
-ARG WITH_FREERDP="${FREERDP_VERSION}(\.\d+)+"
-ARG WITH_LIBSSH2='libssh2-\d+(\.\d+)+'
-ARG WITH_LIBTELNET='\d+(\.\d+)+'
-ARG WITH_LIBVNCCLIENT='LibVNCServer-\d+(\.\d+)+'
-ARG WITH_LIBWEBSOCKETS='v\d+(\.\d+)+'
+# Upstream release tags for the protocol libraries.
+ARG WITH_FREERDP=2.11.8
+ARG WITH_LIBSSH2=libssh2-1.11.1
+ARG WITH_LIBTELNET=0.23
+ARG WITH_LIBVNCCLIENT=LibVNCServer-0.9.15
+ARG WITH_LIBWEBSOCKETS=v4.4.1
+ARG WITH_OPENSSL=OpenSSL_1_1_1w
 
 #
 # Default build options for each core protocol support library, as well as
@@ -36,7 +29,10 @@ ARG WITH_LIBWEBSOCKETS='v\d+(\.\d+)+'
 
 ARG FREERDP_ARM_OPTS=""
 
+# GCC 14 diagnoses the queue buffer assignment in FreeRDP 2.11.8 as an error.
 ARG FREERDP_OPTS="\
+    -DCMAKE_C_FLAGS_INIT=-Wno-error=incompatible-pointer-types \
+    -DUSE_VERSION_FROM_GIT_TAG=ON \
     -DBUILTIN_CHANNELS=OFF \
     -DCHANNEL_URBDRC=OFF \
     -DWITH_ALSA=OFF \
@@ -124,19 +120,18 @@ ARG LIBWEBSOCKETS_OPTS="\
 
 ARG LIBWEBSOCKETS_X86_OPTS=""
 
-ARG WITH_OPENSSL='OpenSSL_1(\_\d+\w*)+'
-
 ARG OPENSSL_OPTS=""
 
-# Build context prefix (empty if building from debian/trixie, "debian/trixie/" if building from project root)
+# Optional path to the build scripts within the context.
 ARG BUILD_CONTEXT_PREFIX=""
 
 # Base builder image that will be used by subsequent build stages, including
 # for building dependencies of guacamole-server.
 #
 
-FROM debian:trixie-slim AS builder
+FROM debian:trixie AS builder
 ARG BUILD_DIR
+ARG BUILD_JOBS
 ARG BUILD_CONTEXT_PREFIX
 
 ARG BUILD_DEPENDENCIES="          \
@@ -186,15 +181,16 @@ RUN set -ex \
     && rm -f ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh \
     && rm -rf ${BUILD_DIR}/.git
     
-# Copy generic, automatic build script
-# Support building from both project root and debian/trixie directory
-COPY ${BUILD_CONTEXT_PREFIX}list-dependencies_trixie.sh ${BUILD_DIR}/src/guacd-docker/bin/list-dependencies_trixie.sh
-COPY ${BUILD_CONTEXT_PREFIX}autobuild.sh ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh
-COPY ${BUILD_CONTEXT_PREFIX}entrypoint.sh ${BUILD_DIR}/src/guacd-docker/bin/entrypoint.sh
-COPY ${BUILD_CONTEXT_PREFIX}link-freerdp-plugins.sh ${BUILD_DIR}/src/guacd-docker/bin/link-freerdp-plugins.sh
-COPY ${BUILD_CONTEXT_PREFIX}freerdp.patch /tmp/freerdp.patch
-RUN set -ex \
-    && chmod 755 ${BUILD_DIR}/src/guacd-docker/bin/*.sh
+# Both the repository root and debian/trixie are supported build contexts.
+RUN --mount=type=bind,target=/context \
+    set -eu; \
+    scripts="/context/${BUILD_CONTEXT_PREFIX}"; \
+    if [ -z "$BUILD_CONTEXT_PREFIX" ] && [ -d /context/debian/trixie ]; then \
+        scripts=/context/debian/trixie; \
+    fi; \
+    install -m 755 "$scripts/autobuild.sh" "$scripts/entrypoint.sh" \
+        "$scripts/link-freerdp-plugins.sh" "$scripts/list-dependencies_trixie.sh" \
+        "$BUILD_DIR/src/guacd-docker/bin/"
 
 #
 # Build dependency: openssl
@@ -286,7 +282,6 @@ ARG WITH_FREERDP
 # Copy OpenSSL dependency
 COPY --from=openssl ${PREFIX_DIR} ${PREFIX_DIR}
 
-# freerdp.patch is already copied in builder stage
 RUN ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh "FREERDP" \
     "https://github.com/FreeRDP/FreeRDP"
 
@@ -296,7 +291,6 @@ RUN ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh "FREERDP" \
 #
 FROM builder AS guacamole-server
 ARG BUILD_DIR
-ARG FREERDP_VERSION
 ARG GUACAMOLE_SERVER_ARM_OPTS
 ARG GUACAMOLE_SERVER_OPTS
 ARG GUACAMOLE_SERVER_X86_OPTS
@@ -319,9 +313,6 @@ RUN ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh "GUACAMOLE_SERVER" "${BUILD_D
 # Pre-link FreeRDP plugins while running as root
 RUN PREFIX_DIR=${PREFIX_DIR} ${PREFIX_DIR}/bin/link-freerdp-plugins.sh
 
-# Determine location of the FREERDP library based on the version.
-ARG FREERDP_LIB_PATH=${PREFIX_DIR}/lib/freerdp${FREERDP_VERSION}
-
 # Record the packages of all runtime library dependencies
 RUN ${BUILD_DIR}/src/guacd-docker/bin/list-dependencies_trixie.sh \
         ${PREFIX_DIR}/sbin/guacd               \
@@ -329,7 +320,7 @@ RUN ${BUILD_DIR}/src/guacd-docker/bin/list-dependencies_trixie.sh \
         ${PREFIX_DIR}/lib/freerdp2/*guac*.so   \
         > ${PREFIX_DIR}/DEPENDENCIES
 
-FROM debian:trixie-slim
+FROM debian:trixie
 ARG PREFIX_DIR
 
 # Copy build artifacts into this stage

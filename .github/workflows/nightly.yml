@@ -8,11 +8,6 @@ name: Auto Build for nightly
 jobs:
   build:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        component: [ 'guacd' ]
-        # component: [ guacd, guacenc ]
-        distro: [bullseye, bookworm, trixie ]
     steps:
       - name: Free Disk Space (Ubuntu)
         uses: jlumbroso/free-disk-space@main
@@ -35,9 +30,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /tmp/.buildx-cache
-          key: ${{ matrix.distro }}-buildx-${{ github.sha }}
+          key: trixie-buildx-${{ github.sha }}
           restore-keys: |
-            ${{ matrix.distro }}-buildx-
+            trixie-buildx-
 
       - name: Set serial
         run: |
@@ -60,16 +55,16 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
-          context: .
+          context: ./debian/trixie
           provenance: false
-          file: debian/${{ matrix.distro }}/Dockerfile
-          platforms: ${{ matrix.distro == 'bullseye' && 'linux/amd64,linux/arm64' || 'linux/amd64,linux/arm64,linux/ppc64le,linux/s390x' }}
+          file: debian/trixie/Dockerfile
+          platforms: linux/amd64,linux/arm64,linux/ppc64le,linux/s390x
           push: true
           tags: |
-            jumpserver/${{ matrix.component }}:${{ env.serial }}-${{ matrix.distro }}
-            jumpserver/${{ matrix.component }}:nightly-${{ matrix.distro }}
-            ghcr.io/jumpserver/${{ matrix.component }}:${{ env.serial }}-${{ matrix.distro }}
-            ghcr.io/jumpserver/${{ matrix.component }}:nightly-${{ matrix.distro }}
+            jumpserver/guacd:${{ env.serial }}-trixie
+            jumpserver/guacd:nightly-trixie
+            ghcr.io/jumpserver/guacd:${{ env.serial }}-trixie
+            ghcr.io/jumpserver/guacd:nightly-trixie
           outputs: type=image,oci-mediatypes=true,compression=zstd,compression-level=3,force-compression=true
           cache-from: type=local,src=/tmp/.buildx-cache
           cache-to: type=local,dest=/tmp/.buildx-cache-new,mode=max
