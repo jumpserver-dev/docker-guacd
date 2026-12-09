@@ -122,7 +122,7 @@ ARG LIBWEBSOCKETS_X86_OPTS=""
 
 ARG OPENSSL_OPTS=""
 
-# Build context prefix (empty if building from debian/trixie, "debian/trixie/" if building from project root)
+# Optional path to the build scripts within the context.
 ARG BUILD_CONTEXT_PREFIX=""
 
 # Base builder image that will be used by subsequent build stages, including
@@ -181,14 +181,16 @@ RUN set -ex \
     && rm -f ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh \
     && rm -rf ${BUILD_DIR}/.git
     
-# Copy generic, automatic build script
-# Support building from both project root and debian/trixie directory
-COPY ${BUILD_CONTEXT_PREFIX}list-dependencies_trixie.sh ${BUILD_DIR}/src/guacd-docker/bin/list-dependencies_trixie.sh
-COPY ${BUILD_CONTEXT_PREFIX}autobuild.sh ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh
-COPY ${BUILD_CONTEXT_PREFIX}entrypoint.sh ${BUILD_DIR}/src/guacd-docker/bin/entrypoint.sh
-COPY ${BUILD_CONTEXT_PREFIX}link-freerdp-plugins.sh ${BUILD_DIR}/src/guacd-docker/bin/link-freerdp-plugins.sh
-RUN set -ex \
-    && chmod 755 ${BUILD_DIR}/src/guacd-docker/bin/*.sh
+# Both the repository root and debian/trixie are supported build contexts.
+RUN --mount=type=bind,target=/context \
+    set -eu; \
+    scripts="/context/${BUILD_CONTEXT_PREFIX}"; \
+    if [ -z "$BUILD_CONTEXT_PREFIX" ] && [ -d /context/debian/trixie ]; then \
+        scripts=/context/debian/trixie; \
+    fi; \
+    install -m 755 "$scripts/autobuild.sh" "$scripts/entrypoint.sh" \
+        "$scripts/link-freerdp-plugins.sh" "$scripts/list-dependencies_trixie.sh" \
+        "$BUILD_DIR/src/guacd-docker/bin/"
 
 #
 # Build dependency: openssl
