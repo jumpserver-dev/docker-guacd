@@ -8,8 +8,8 @@ on:
         required: true
         default: '1.6.0'
       freerdp_version:
-        description: 'FreeRDP Version'
-        required: true
+        description: 'FreeRDP major version for bullseye/bookworm (Trixie uses a pinned release)'
+        required: false
         default: '2'
       distro:
         description: 'Debian Distro'
@@ -70,7 +70,7 @@ jobs:
           push: true
           build-args: |
             VERSION=${{ github.event.inputs.version }}
-            FREERDP_VERSION=${{ github.event.inputs.freerdp_version }}
+            ${{ inputs.distro != 'trixie' && format('FREERDP_VERSION={0}', inputs.freerdp_version) || '' }}
           tags: |
             ghcr.io/jumpserver-dev/guacd:${{ github.event.inputs.tag }}-${{ matrix.arch }}
           outputs: type=image,oci-mediatypes=true,compression=zstd,compression-level=3,force-compression=true

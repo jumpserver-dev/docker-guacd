@@ -39,11 +39,8 @@
 ##     - [VAR_BASE]_X86_OPTS: Options that should be passed to the build only
 ##       if built for x86 (Intel, AMD) CPUs.
 ##
-##     - WITH_[VAR_BASE]: The git reference (tag, commit, etc.) that should be
-##       built, or a regular expression that matches the version tag that
-##       should be built (the largest-numbered tag will be chosen). This
-##       variable is only applicable if the source is being pulled from a git
-##       repository (the URL of a git repository is provided for LOCATION).
+##     - WITH_[VAR_BASE]: The release tag to build for a remote repository,
+##       or NO to skip the dependency.
 ##
 ## @param LOCATION
 ##     The location of the source to be used for the build. This may be a
@@ -63,19 +60,19 @@ export PKG_CONFIG_PATH="${PREFIX_DIR}/lib/pkgconfig"
 # 128 KB (musl's default)
 export LDFLAGS="$LDFLAGS -Wl,-z,stack-size=8388608"
 
-PATTERN_VAR="WITH_${VAR_BASE}"
-PATTERN="$(printenv "${PATTERN_VAR}" || true)"
+RELEASE_TAG="$(printenv "WITH_${VAR_BASE}" || true)"
 
-# Allow dependencies to be manually omitted with the tag/commit pattern "NO"
-if [ "$PATTERN" = "NO" ]; then
-    echo "NOT building $REPO_DIR (explicitly skipped)"
+# Allow dependencies to be manually omitted.
+if [ "$RELEASE_TAG" = "NO" ]; then
+    echo "NOT building $VAR_BASE (explicitly skipped)"
     exit
 fi
 
 # Clone repository and change to top-level directory of source
 if echo "$LOCATION" | grep -q '://'; then
     cd /tmp
-    git clone "$LOCATION"
+    echo "Building $VAR_BASE @ $RELEASE_TAG ..."
+    git clone --branch "$RELEASE_TAG" --depth 1 "$LOCATION"
     SRC_DIR="$(basename "$LOCATION" .git)"
 else
     SRC_DIR="$LOCATION"
@@ -108,27 +105,6 @@ cd "$SRC_DIR/"
 OPTION_VAR="${VAR_BASE}_OPTS"
 ARCH_OPTION_VAR="${VAR_BASE}_${BUILD_ARCHITECTURE}_OPTS"
 BUILD_OPTS="$(printenv "${OPTION_VAR}" || true) $(printenv "${ARCH_OPTION_VAR}" || true)"
-
-# Download (if necessary) and log location of source
-if [ -e .git ]; then
-
-    # Locate tag/commit based on provided pattern
-    VERSION="$(git tag -l --sort=-v:refname | grep -Px -m1 "$PATTERN" \
-        || echo "$PATTERN")"
-
-    # Switch to desired version of source
-    echo "Building $SRC_DIR @ $VERSION ..."
-    git -c advice.detachedHead=false checkout "$VERSION"
-
-else
-    echo "Building $SRC_DIR ..."
-fi
-
-# for freerdp
-if [ -f "libfreerdp/core/info.c" ]; then
-    git apply /tmp/freerdp.patch
-fi
-
 
 # Configure build using CMake or GNU Autotools, whichever happens to be
 # used by the library being built
