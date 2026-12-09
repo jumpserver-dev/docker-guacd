@@ -14,67 +14,16 @@ ARG BUILD_DIR=/tmp/guacamole-server
 ARG PREFIX_DIR=/opt/guacamole
 
 # Upstream release tags for the protocol libraries.
-ARG WITH_FREERDP=2.11.8
 ARG WITH_LIBSSH2=libssh2-1.11.1
 ARG WITH_LIBTELNET=0.23
 ARG WITH_LIBVNCCLIENT=LibVNCServer-0.9.15
 ARG WITH_LIBWEBSOCKETS=v4.4.1
-ARG WITH_OPENSSL=OpenSSL_1_1_1w
 
 #
 # Default build options for each core protocol support library, as well as
 # guacamole-server itself (these can be overridden at build time if different
 # options are needed)
 #
-
-ARG FREERDP_ARM_OPTS=""
-
-# GCC 14 diagnoses the queue buffer assignment in FreeRDP 2.11.8 as an error.
-ARG FREERDP_OPTS="\
-    -DCMAKE_C_FLAGS_INIT=-Wno-error=incompatible-pointer-types \
-    -DUSE_VERSION_FROM_GIT_TAG=ON \
-    -DBUILTIN_CHANNELS=OFF \
-    -DCHANNEL_URBDRC=OFF \
-    -DWITH_ALSA=OFF \
-    -DWITH_CAIRO=ON \
-    -DWITH_CHANNELS=ON \
-    -DWITH_CLIENT=ON \
-    -DWITH_CUPS=OFF \
-    -DWITH_DIRECTFB=OFF \
-    -DWITH_FFMPEG=OFF \
-    -DWITH_FUSE=OFF \
-    -DWITH_GSM=OFF \
-    -DWITH_GSSAPI=OFF \
-    -DWITH_IPP=OFF \
-    -DWITH_JPEG=ON \
-    -DWITH_KRB5=ON \
-    -DWITH_LIBSYSTEMD=OFF \
-    -DWITH_MANPAGES=OFF \
-    -DWITH_OPENH264=OFF \
-    -DWITH_OPENSSL=ON \
-    -DWITH_OSS=OFF \
-    -DWITH_PCSC=OFF \
-    -DWITH_PKCS11=OFF \
-    -DWITH_PULSE=OFF \
-    -DWITH_SERVER=OFF \
-    -DWITH_SERVER_INTERFACE=OFF \
-    -DWITH_SHADOW_MAC=OFF \
-    -DWITH_SHADOW_X11=OFF \
-    -DWITH_SWSCALE=OFF \
-    -DWITH_WAYLAND=OFF \
-    -DWITH_X11=OFF \
-    -DWITH_X264=OFF \
-    -DWITH_XCURSOR=ON \
-    -DWITH_XEXT=ON \
-    -DWITH_XI=OFF \
-    -DWITH_XINERAMA=OFF \
-    -DWITH_XKBFILE=ON \
-    -DWITH_XRENDER=OFF \
-    -DWITH_XTEST=OFF \
-    -DWITH_XV=OFF \
-    -DWITH_ZLIB=ON"
-
-ARG FREERDP_X86_OPTS=""
 
 ARG GUACAMOLE_SERVER_ARM_OPTS=""
 
@@ -120,8 +69,6 @@ ARG LIBWEBSOCKETS_OPTS="\
 
 ARG LIBWEBSOCKETS_X86_OPTS=""
 
-ARG OPENSSL_OPTS=""
-
 # Optional path to the build scripts within the context.
 ARG BUILD_CONTEXT_PREFIX=""
 
@@ -130,7 +77,6 @@ ARG BUILD_CONTEXT_PREFIX=""
 #
 
 FROM debian:trixie AS builder
-ARG BUILD_DIR
 ARG BUILD_JOBS
 ARG BUILD_CONTEXT_PREFIX
 
@@ -139,6 +85,7 @@ ARG BUILD_DEPENDENCIES="          \
         automake                  \
         build-essential           \
         cmake                     \
+        freerdp3-dev              \
         gcc                       \
         g++                       \
         libcairo2-dev             \
@@ -174,13 +121,6 @@ RUN set -ex \
     && apt-get install -y --no-install-recommends $TOOLS \
     && echo "no" | dpkg-reconfigure dash
 
-ARG VERSION=1.6.0
-
-RUN set -ex \
-    && git clone -b ${VERSION} --depth=1 https://github.com/apache/guacamole-server ${BUILD_DIR} \
-    && rm -f ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh \
-    && rm -rf ${BUILD_DIR}/.git
-    
 # Both the repository root and debian/trixie are supported build contexts.
 RUN --mount=type=bind,target=/context \
     set -eu; \
@@ -189,37 +129,19 @@ RUN --mount=type=bind,target=/context \
         scripts=/context/debian/trixie; \
     fi; \
     install -m 755 "$scripts/autobuild.sh" "$scripts/entrypoint.sh" \
-        "$scripts/link-freerdp-plugins.sh" "$scripts/list-dependencies_trixie.sh" \
-        "$BUILD_DIR/src/guacd-docker/bin/"
-
-#
-# Build dependency: openssl
-#
-
-FROM builder AS openssl
-ARG BUILD_DIR
-ARG PREFIX_DIR
-ARG WITH_OPENSSL
-ARG OPENSSL_OPTS
-
-RUN ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh "OPENSSL" \
-    "https://github.com/openssl/openssl"
+        "$scripts/list-dependencies_trixie.sh" /usr/local/bin/
 
 #
 # Build dependency: libssh2
 #
 FROM builder AS libssh2
-ARG BUILD_DIR
 ARG LIBSSH2_ARM_OPTS
 ARG LIBSSH2_OPTS
 ARG LIBSSH2_X86_OPTS
 ARG PREFIX_DIR
 ARG WITH_LIBSSH2
 
-# Copy OpenSSL dependency
-COPY --from=openssl ${PREFIX_DIR} ${PREFIX_DIR}
-
-RUN ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh "LIBSSH2" \
+RUN /usr/local/bin/autobuild.sh "LIBSSH2" \
     "https://github.com/libssh2/libssh2"
 
 #
@@ -227,14 +149,13 @@ RUN ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh "LIBSSH2" \
 #
 
 FROM builder AS libtelnet
-ARG BUILD_DIR
 ARG LIBTELNET_ARM_OPTS
 ARG LIBTELNET_OPTS
 ARG LIBTELNET_X86_OPTS
 ARG PREFIX_DIR
 ARG WITH_LIBTELNET
 
-RUN ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh "LIBTELNET" \
+RUN /usr/local/bin/autobuild.sh "LIBTELNET" \
     "https://github.com/seanmiddleditch/libtelnet"
 
 #
@@ -242,14 +163,13 @@ RUN ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh "LIBTELNET" \
 #
 
 FROM builder AS libvncclient
-ARG BUILD_DIR
 ARG LIBVNCCLIENT_ARM_OPTS
 ARG LIBVNCCLIENT_OPTS
 ARG LIBVNCCLIENT_X86_OPTS
 ARG PREFIX_DIR
 ARG WITH_LIBVNCCLIENT
 
-RUN ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh "LIBVNCCLIENT" \
+RUN /usr/local/bin/autobuild.sh "LIBVNCCLIENT" \
     "https://github.com/LibVNC/libvncserver"
 
 #
@@ -257,37 +177,17 @@ RUN ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh "LIBVNCCLIENT" \
 #
 
 FROM builder AS libwebsockets
-ARG BUILD_DIR
 ARG LIBWEBSOCKETS_ARM_OPTS
 ARG LIBWEBSOCKETS_OPTS
 ARG LIBWEBSOCKETS_X86_OPTS
 ARG PREFIX_DIR
 ARG WITH_LIBWEBSOCKETS
 
-RUN ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh "LIBWEBSOCKETS" \
+RUN /usr/local/bin/autobuild.sh "LIBWEBSOCKETS" \
     "https://github.com/warmcat/libwebsockets"
 
 #
-# Build dependency: FreeRDP
-#
-
-FROM builder AS freerdp
-ARG BUILD_DIR
-ARG FREERDP_ARM_OPTS
-ARG FREERDP_OPTS
-ARG FREERDP_X86_OPTS
-ARG PREFIX_DIR
-ARG WITH_FREERDP
-
-# Copy OpenSSL dependency
-COPY --from=openssl ${PREFIX_DIR} ${PREFIX_DIR}
-
-RUN ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh "FREERDP" \
-    "https://github.com/FreeRDP/FreeRDP"
-
-#
-# STAGE 7: Collect dependencies built by previous stages and build
-# guacamole-server.
+# Collect the pinned protocol libraries and build guacamole-server.
 #
 FROM builder AS guacamole-server
 ARG BUILD_DIR
@@ -297,34 +197,37 @@ ARG GUACAMOLE_SERVER_X86_OPTS
 ARG PREFIX_DIR
 
 # Copy dependencies built in previous stages
-COPY --from=openssl ${PREFIX_DIR} ${PREFIX_DIR}
-COPY --from=freerdp ${PREFIX_DIR} ${PREFIX_DIR}
 COPY --from=libssh2 ${PREFIX_DIR} ${PREFIX_DIR}
 COPY --from=libtelnet ${PREFIX_DIR} ${PREFIX_DIR}
 COPY --from=libvncclient ${PREFIX_DIR} ${PREFIX_DIR}
 COPY --from=libwebsockets ${PREFIX_DIR} ${PREFIX_DIR}
-RUN mkdir -p ${PREFIX_DIR}/bin \
-    && cp ${BUILD_DIR}/src/guacd-docker/bin/entrypoint.sh ${PREFIX_DIR}/entrypoint.sh \
-    && cp ${BUILD_DIR}/src/guacd-docker/bin/link-freerdp-plugins.sh ${PREFIX_DIR}/bin/link-freerdp-plugins.sh \
-    && chmod 755 ${PREFIX_DIR}/entrypoint.sh ${PREFIX_DIR}/bin/link-freerdp-plugins.sh
 
-RUN ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh "GUACAMOLE_SERVER" "${BUILD_DIR}"
+# BuildKit resolves the Git ref for each build, including when using a layer cache.
+ARG GUACD_REF=main
+ADD https://github.com/apache/guacamole-server.git#${GUACD_REF} ${BUILD_DIR}/
 
-# Pre-link FreeRDP plugins while running as root
-RUN PREFIX_DIR=${PREFIX_DIR} ${PREFIX_DIR}/bin/link-freerdp-plugins.sh
+RUN /usr/local/bin/autobuild.sh "GUACAMOLE_SERVER" "${BUILD_DIR}"
 
-# Record the packages of all runtime library dependencies
-RUN ${BUILD_DIR}/src/guacd-docker/bin/list-dependencies_trixie.sh \
-        ${PREFIX_DIR}/sbin/guacd               \
-        ${PREFIX_DIR}/lib/libguac-client-*.so  \
-        ${PREFIX_DIR}/lib/freerdp2/*guac*.so   \
-        > ${PREFIX_DIR}/DEPENDENCIES
+# FreeRDP loads Guacamole's channel add-ins from its system multiarch directory.
+RUN set -eu; \
+    plugins="$(realpath "$(pkg-config --variable=libdir freerdp3)/freerdp3")"; \
+    mkdir /rdp-plugins; \
+    cp --parents "$plugins/libguac-common-svc-client.so" "$plugins/libguacai-client.so" /rdp-plugins/; \
+    for protocol in rdp vnc ssh telnet kubernetes; do \
+        test -f "${PREFIX_DIR}/lib/libguac-client-$protocol.so"; \
+    done; \
+    /usr/local/bin/list-dependencies_trixie.sh \
+        "${PREFIX_DIR}/sbin/guacd" \
+        "${PREFIX_DIR}"/lib/libguac-client-*.so \
+        "$plugins"/*guac*.so > "${PREFIX_DIR}/DEPENDENCIES"; \
+    install -m 755 /usr/local/bin/entrypoint.sh "${PREFIX_DIR}/entrypoint.sh"
 
 FROM debian:trixie
 ARG PREFIX_DIR
 
 # Copy build artifacts into this stage
 COPY --from=guacamole-server ${PREFIX_DIR} ${PREFIX_DIR}
+COPY --from=guacamole-server /rdp-plugins/ /
 
 # Runtime environment
 ENV LC_ALL=C.UTF-8

@@ -34,10 +34,15 @@ jobs:
           restore-keys: |
             trixie-buildx-
 
-      - name: Set serial
+      - name: Resolve guacamole-server main and nightly tags
+        id: guacd
         run: |
-          serial=$(date "+%Y%m%d")
-          echo "serial=${serial}" >> $GITHUB_ENV
+          ref=$(git ls-remote --exit-code https://github.com/apache/guacamole-server.git refs/heads/main)
+          revision=${ref%%[[:space:]]*}
+          dated_tag=$(date -u +%Y%m%d)-trixie
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo "dated_tag=$dated_tag" >> "$GITHUB_OUTPUT"
+          echo "revision_tag=$dated_tag-${revision:0:12}" >> "$GITHUB_OUTPUT"
 
       - name: Login to Docker Hub
         uses: docker/login-action@v3
@@ -60,10 +65,16 @@ jobs:
           file: debian/trixie/Dockerfile
           platforms: linux/amd64,linux/arm64,linux/ppc64le,linux/s390x
           push: true
+          build-args: |
+            GUACD_REF=${{ steps.guacd.outputs.revision }}
+          labels: |
+            org.opencontainers.image.revision=${{ steps.guacd.outputs.revision }}
           tags: |
-            jumpserver/guacd:${{ env.serial }}-trixie
+            jumpserver/guacd:${{ steps.guacd.outputs.revision_tag }}
+            jumpserver/guacd:${{ steps.guacd.outputs.dated_tag }}
             jumpserver/guacd:nightly-trixie
-            ghcr.io/jumpserver/guacd:${{ env.serial }}-trixie
+            ghcr.io/jumpserver/guacd:${{ steps.guacd.outputs.revision_tag }}
+            ghcr.io/jumpserver/guacd:${{ steps.guacd.outputs.dated_tag }}
             ghcr.io/jumpserver/guacd:nightly-trixie
           outputs: type=image,oci-mediatypes=true,compression=zstd,compression-level=3,force-compression=true
           cache-from: type=local,src=/tmp/.buildx-cache

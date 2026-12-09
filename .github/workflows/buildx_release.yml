@@ -3,24 +3,47 @@ name: Buildx image and Create Release Version
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: 'Build Version'
+      GUACD_BRANCH:
+        description: "Source branch in apache/guacamole-server"
         required: true
-        default: '1.6.0'
+        default: "main"
+        type: string
       PLATFORMS:
         description: "Platforms (comma separated)"
         required: true
         default: "linux/amd64,linux/arm64"
         type: string
       tag:
-        description: "Tag"
+        description: "Base image tag (also published with the guacd commit suffix)"
         required: false
-        default: "1.6.0-trixie"
+        default: "main-trixie"
         type: string
 
+env:
+  BASE_TAG: ${{ inputs.tag || 'main-trixie' }}
 
 jobs:
+  source:
+    runs-on: ubuntu-latest
+    outputs:
+      revision: ${{ steps.guacd.outputs.revision }}
+      revision_tag: ${{ steps.guacd.outputs.revision_tag }}
+    steps:
+      - name: Resolve guacamole-server branch
+        id: guacd
+        env:
+          GUACD_BRANCH: ${{ inputs.GUACD_BRANCH }}
+        run: |
+          ref="refs/heads/$GUACD_BRANCH"
+          git check-ref-format "$ref"
+          refs=$(git ls-remote --exit-code https://github.com/apache/guacamole-server.git "$ref")
+          revision=$(awk -v ref="$ref" '$2 == ref { print $1 }' <<< "$refs")
+          test -n "$revision"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo "revision_tag=$BASE_TAG-${revision:0:12}" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: source
     strategy:
       matrix:
         include:
@@ -61,14 +84,17 @@ jobs:
           platforms: ${{ matrix.platform }}
           push: true
           build-args: |
-            VERSION=${{ github.event.inputs.version }}
+            GUACD_REF=${{ needs.source.outputs.revision }}
+          labels: |
+            org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
           tags: |
-            ghcr.io/jumpserver-dev/guacd:${{ github.event.inputs.tag }}-${{ matrix.arch }}
+            ghcr.io/jumpserver-dev/guacd:${{ env.BASE_TAG }}-${{ matrix.arch }}
+            ghcr.io/jumpserver-dev/guacd:${{ needs.source.outputs.revision_tag }}-${{ matrix.arch }}
           outputs: type=image,oci-mediatypes=true,compression=zstd,compression-level=3,force-compression=true
         if: contains(github.event.inputs.PLATFORMS, matrix.platform)
   merge-manifest:
     runs-on: ubuntu-22.04
-    needs: build
+    needs: [source, build]
     # 只有同时包含 amd64 + arm64 时才需要合并，多架构 manifest
     if: >
       contains(github.event.inputs.PLATFORMS, 'linux/amd64') &&
@@ -89,9 +115,13 @@ jobs:
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Merge manifest
+        env:
+          REVISION_TAG: ${{ needs.source.outputs.revision_tag }}
         run: |
           docker buildx imagetools create \
-            -t jumpserver/guacd:${{ github.event.inputs.tag }} \
-            -t ghcr.io/jumpserver-dev/guacd:${{ github.event.inputs.tag }} \
-            ghcr.io/jumpserver-dev/guacd:${{ github.event.inputs.tag }}-amd64 \
-            ghcr.io/jumpserver-dev/guacd:${{ github.event.inputs.tag }}-arm64
+            -t "jumpserver/guacd:$BASE_TAG" \
+            -t "ghcr.io/jumpserver-dev/guacd:$BASE_TAG" \
+            -t "jumpserver/guacd:$REVISION_TAG" \
+            -t "ghcr.io/jumpserver-dev/guacd:$REVISION_TAG" \
+            "ghcr.io/jumpserver-dev/guacd:$REVISION_TAG-amd64" \
+            "ghcr.io/jumpserver-dev/guacd:$REVISION_TAG-arm64"
