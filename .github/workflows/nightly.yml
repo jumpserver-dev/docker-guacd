@@ -2,6 +2,11 @@ on:
   schedule:
     - cron: '0 20 * * *'
   workflow_dispatch:
+    inputs:
+      BUILD_VERSION:
+        description: Build version (leave empty for run number and attempt)
+        required: false
+        type: string
 
 name: Auto Build for nightly
 
@@ -36,13 +41,28 @@ jobs:
 
       - name: Resolve guacamole-server main and nightly tags
         id: guacd
+        env:
+          BUILD_VERSION: ${{ inputs.BUILD_VERSION }}
         run: |
+          set -euo pipefail
           ref=$(git ls-remote --exit-code https://github.com/apache/guacamole-server.git refs/heads/main)
           revision=${ref%%[[:space:]]*}
           dated_tag=$(date -u +%Y%m%d)-trixie
+          build_version="${BUILD_VERSION:-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}}"
+          if [[ ! "$build_version" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]]; then
+            echo "::error::Invalid BUILD_VERSION"
+            exit 1
+          fi
+          revision_tag="$dated_tag-${revision:0:12}"
+          build_tag="$revision_tag-build-$build_version"
+          if [[ ${#build_tag} -gt 128 ]]; then
+            echo "::error::Build tag exceeds 128 characters"
+            exit 1
+          fi
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
           echo "dated_tag=$dated_tag" >> "$GITHUB_OUTPUT"
-          echo "revision_tag=$dated_tag-${revision:0:12}" >> "$GITHUB_OUTPUT"
+          echo "revision_tag=$revision_tag" >> "$GITHUB_OUTPUT"
+          echo "build_tag=$build_tag" >> "$GITHUB_OUTPUT"
 
       - name: Login to Docker Hub
         uses: docker/login-action@v3
@@ -70,9 +90,11 @@ jobs:
           labels: |
             org.opencontainers.image.revision=${{ steps.guacd.outputs.revision }}
           tags: |
+            jumpserver/guacd:${{ steps.guacd.outputs.build_tag }}
             jumpserver/guacd:${{ steps.guacd.outputs.revision_tag }}
             jumpserver/guacd:${{ steps.guacd.outputs.dated_tag }}
             jumpserver/guacd:nightly-trixie
+            ghcr.io/jumpserver/guacd:${{ steps.guacd.outputs.build_tag }}
             ghcr.io/jumpserver/guacd:${{ steps.guacd.outputs.revision_tag }}
             ghcr.io/jumpserver/guacd:${{ steps.guacd.outputs.dated_tag }}
             ghcr.io/jumpserver/guacd:nightly-trixie
