@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       GUACD_BRANCH:
-        description: "Source branch in apache/guacamole-server"
+        description: "Branch or commit SHA (7–40 hex characters) in apache/guacamole-server"
         required: true
         default: "main"
         type: string
@@ -34,18 +34,30 @@ jobs:
       revision_tag: ${{ steps.guacd.outputs.revision_tag }}
       build_tag: ${{ steps.guacd.outputs.build_tag }}
     steps:
-      - name: Resolve guacamole-server branch
+      - name: Resolve guacamole-server branch or commit
         id: guacd
         env:
-          GUACD_BRANCH: ${{ inputs.GUACD_BRANCH }}
+          GH_TOKEN: ${{ github.token }}
+          GUACD_REF: ${{ inputs.GUACD_BRANCH }}
           BUILD_VERSION: ${{ inputs.BUILD_VERSION }}
         run: |
           set -euo pipefail
-          ref="refs/heads/$GUACD_BRANCH"
+          ref="refs/heads/$GUACD_REF"
           git check-ref-format "$ref"
-          refs=$(git ls-remote --exit-code https://github.com/apache/guacamole-server.git "$ref")
+          refs=$(git ls-remote https://github.com/apache/guacamole-server.git "$ref")
           revision=$(awk -v ref="$ref" '$2 == ref { print $1 }' <<< "$refs")
-          test -n "$revision"
+          if [[ -z "$revision" && "$GUACD_REF" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+            sha=$(tr 'A-F' 'a-f' <<< "$GUACD_REF")
+            revision=$(gh api "repos/apache/guacamole-server/commits/$sha" --jq .sha)
+            if [[ "$revision" != "$sha"* ]]; then
+              echo "::error::Resolved commit does not match the requested SHA"
+              exit 1
+            fi
+          fi
+          if [[ ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Expected an existing apache/guacamole-server branch or commit SHA (7-40 hex characters)"
+            exit 1
+          fi
           build_version="${BUILD_VERSION:-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}}"
           if [[ ! "$build_version" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]]; then
             echo "::error::Invalid BUILD_VERSION"
