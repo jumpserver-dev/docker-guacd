@@ -180,6 +180,7 @@ RUN --mount=type=bind,target=/context \
     if [ -z "$BUILD_CONTEXT_PREFIX" ] && [ -d /context/debian/trixie ]; then \
         scripts=/context/debian/trixie; \
     fi; \
+    install -m 644 "$scripts/libvncclient-clipboard.patch" /tmp/; \
     install -m 755 "$scripts/autobuild.sh" "$scripts/entrypoint.sh" \
         "$scripts/link-freerdp-plugins.sh" "$scripts/list-dependencies_trixie.sh" \
         /usr/local/bin/

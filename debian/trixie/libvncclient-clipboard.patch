@@ -1,0 +1,55 @@
+diff --git a/src/libvncclient/rfbclient.c b/src/libvncclient/rfbclient.c
+index 9c2f349..497562c 100644
+--- a/src/libvncclient/rfbclient.c
++++ b/src/libvncclient/rfbclient.c
+@@ -66,6 +66,7 @@
+ #include "tls.h"
+
+ #define MAX_TEXTCHAT_SIZE 10485760 /* 10MB */
++#define MAX_CUT_TEXT_SIZE (1U << 20) /* 1 MiB */
+
+ /*
+  * rfbClientLog prints a time-stamped message to the log file (stderr).
+@@ -1976,10 +1977,11 @@ rfbClientProcessExtServerCutText(rfbClient* client, char *data, int len)
+     return FALSE;
+   }
+   size = rfbClientSwap32IfLE(size);
+-  if (size > (1 << 20)) {
+-    rfbClientLog("rfbClientProcessExtServerCutText. size too large\n");
++  if (size > MAX_CUT_TEXT_SIZE) {
++    /* The entire compressed message has already been read. */
++    rfbClientLog("Ignoring oversized extended clipboard: %u bytes\n", (unsigned int)size);
+     inflateEnd(&stream);
+-    return FALSE;
++    return TRUE;
+   }
+
+   unsigned char *buf = malloc(size);
+@@ -2590,14 +2592,23 @@ HandleRFBServerMessage(rfbClient* client)
+
+ #ifdef LIBVNCSERVER_HAVE_LIBZ
+     ilen = rfbClientSwap32IfLE(msg.sct.length);
+-    msg.sct.length = ilen < 0 ? -ilen : ilen;
++    msg.sct.length = ilen < 0 ? -(int64_t)ilen : ilen;
+ #else
+     msg.sct.length = rfbClientSwap32IfLE(msg.sct.length);
+ #endif
+
+-    if (msg.sct.length > 1<<20) {
+-	    rfbClientErr("Ignoring too big cut text length sent by server: %u B > 1 MB\n", (unsigned int)msg.sct.length);
+-	    return FALSE;
++    if (msg.sct.length > MAX_CUT_TEXT_SIZE) {
++      /* Drain exactly this payload so the next RFB message stays aligned. */
++      char discard[RFB_BUF_SIZE];
++      uint32_t remaining = msg.sct.length;
++      rfbClientLog("Ignoring oversized clipboard: %u bytes\n", (unsigned int)remaining);
++      while (remaining > 0) {
++        unsigned int chunk = remaining < sizeof(discard) ? remaining : sizeof(discard);
++        if (!ReadFromRFBServer(client, discard, chunk))
++          return FALSE;
++        remaining -= chunk;
++      }
++      break;
+     }
+
+     buffer = malloc(msg.sct.length+1);

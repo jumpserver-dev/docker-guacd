@@ -102,6 +102,10 @@ echo "Build architecture: $BUILD_ARCHITECTURE"
 echo "Build parallelism: $BUILD_JOBS job(s)"
 cd "$SRC_DIR/"
 
+if [ "$VAR_BASE" = "LIBVNCCLIENT" ]; then
+    git apply --whitespace=fix /tmp/libvncclient-clipboard.patch
+fi
+
 OPTION_VAR="${VAR_BASE}_OPTS"
 ARCH_OPTION_VAR="${VAR_BASE}_${BUILD_ARCHITECTURE}_OPTS"
 BUILD_OPTS="$(printenv "${OPTION_VAR}" || true) $(printenv "${ARCH_OPTION_VAR}" || true)"
